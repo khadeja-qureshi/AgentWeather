@@ -60,25 +60,72 @@ A = {"us_aqi":"aqi", "uv_index":"uv"}
 
 
 def live():
-    """Probe three providers independently. This is not a persistent job."""
     from dotenv import load_dotenv
+    from math import isfinite
+
     load_dotenv()
     now = pd.Timestamp.now(tz="UTC")
-    calls = {
-        "openweather":lambda: weather_row(get("https://api.openweathermap.org/data/2.5/weather",
-            lat=LAT, lon=LON,units="metric",appid=os.environ["OPENWEATHER_API_KEY"])),
-        "aqicn":lambda: station_row(get(f"https://api.waqi.info/feed/geo:{LAT};{LON}/",
-            token=os.environ["AQICN_TOKEN"])),
-        "cams":lambda: dict(source="cams",observed_utc=now.floor("h"),
-            **meteo(AIR,A,now.date(),now.date()).loc[now.floor("h")].to_dict())}
+    hour = now.floor("h")
     rows, failed = [], []
+
+    calls = {
+        "openweather": lambda: weather_row(get(
+            "https://api.openweathermap.org/data/2.5/weather",
+            lat=LAT, lon=LON, units="metric",
+            appid=os.environ["OPENWEATHER_API_KEY"]
+        )),
+        "cams": lambda: dict(
+            source="cams", observed_utc=hour,
+            **meteo(AIR, A, now.date(), now.date()).loc[hour].to_dict()
+        ),
+    }
+
     for name, call in calls.items():
         try:
             row = call()
+            if name == "cams" and not isfinite(float(row["aqi"])):
+                raise ValueError("Missing modeled AQI")
             row.update(city=CITY, fetched_utc=pd.Timestamp.now(tz="UTC"))
             rows.append(row)
-        except Exception as e:
-            failed.append((name,type(e).__name__))
+        except Exception as exc:
+            failed.append((name, type(exc).__name__))
+
+    station_id = os.getenv("AQICN_STATION_ID", "").strip()
+    if CITY.casefold() != "karachi" or station_id != "11790":
+        raise SystemExit("Check CITY and AQICN_STATION_ID before collecting.")
+
+    try:
+        payload = get(
+            f"https://api.waqi.info/feed/@{station_id}/",
+            token=os.environ["AQICN_TOKEN"]
+        )
+        if payload.get("status") != "ok":
+            raise ValueError("Station request failed")
+
+        data = payload["data"]
+        name = data["city"]["name"].casefold()
+
+        if str(data["idx"]) != station_id or "karachi" not in name:
+            raise SystemExit("Unexpected station. Nothing saved.")
+
+        if str(data.get("aqi", "")).strip() in ("", "-", "None"):
+            print("AQICN: no station AQI. Skipping station row.")
+        else:
+            row = station_row(payload)
+            fetched = pd.Timestamp.now(tz="UTC")
+            age = fetched - row["observed_utc"]
+
+            if not isfinite(row["aqi"]) or row["aqi"] < 0:
+                print("AQICN: invalid AQI. Skipping station row.")
+            elif not pd.Timedelta(0) <= age <= pd.Timedelta(hours=2):
+                print("AQICN: stale or future reading. Skipping station row.")
+            else:
+                row.update(city=CITY, fetched_utc=fetched)
+                rows.append(row)
+
+    except Exception as exc:
+        failed.append(("aqicn", type(exc).__name__))
+
     return rows, failed
 
 
