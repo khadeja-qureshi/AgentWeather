@@ -1,0 +1,9 @@
+-r requirements.txt
+requests
+python-dotenv
+hopsworks[python]
+langgraph
+groq
+statsmodels
+torch
+shap
