@@ -1,7 +1,9 @@
-name: Test Hopsworks write
+name: AgentWeather hourly collection
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
 
 permissions:
   contents: read
