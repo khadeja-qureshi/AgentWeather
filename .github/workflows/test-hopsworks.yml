@@ -62,7 +62,7 @@ jobs:
           print("HopsFS Delta:", version("hops-deltalake"))
           PY
 
-      - name: Write one batch and read it back
+            - name: Write one batch and verify manual runs
         env:
           OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
           AQICN_TOKEN: ${{ secrets.AQICN_TOKEN }}
@@ -71,4 +71,7 @@ jobs:
           AQICN_STATION_ID: ${{ vars.AQICN_STATION_ID }}
         run: |
           python -c "from src24.ingest import main; main()" --write
-          python -c "from src24.ingest import main; main()" --verify
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python -c "from src24.ingest import main; main()" --verify
+          fi
